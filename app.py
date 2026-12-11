@@ -1,73 +1,36 @@
 import streamlit as st
 import yt_dlp
 import os
-import re
 import tempfile
-import uuid
 
-AUDIO_FORMATS = [
-    'mp3','wav','aac','flac','wma','ogg','m4a','aiff',
-    'alac','amr','opus','au','ac3','dts','ape'
-]
+st.set_page_config(page_title="VibeDrop", page_icon="🎵")
 
-UNSUPPORTED_CODECS = {'aif','alac','caf','wv','tta'}
+st.title("🎵 VibeDrop")
+st.write("Paste any video link and download it as MP3")
 
-st.set_page_config(page_title="VibeDrop", page_icon="🎵", layout="centered")
+url = st.text_input("Video URL", placeholder="https://youtube.com/watch?v=...")
 
-st.markdown("""
-<style>
-body { background: #0d0d0d; }
-.stApp { background: #0d0d0d; }
-h1 { color: #f5c518 !important; text-align: center; }
-.sub { text-align:center; color:#888; margin-bottom:20px; }
-</style>
-""", unsafe_allow_html=True)
-
-st.markdown("<h1>🎵 VibeDrop</h1>", unsafe_allow_html=True)
-st.markdown("<p class='sub'>Paste any video URL and convert to audio</p>", unsafe_allow_html=True)
-
-url = st.text_input("🔗 Video URL", placeholder="https://youtube.com/watch?v=...")
-fmt = st.selectbox("🎧 Audio Format", AUDIO_FORMATS)
-
-if st.button("⬇ Download Audio", use_container_width=True):
+if st.button("Convert & Download"):
     if not url.strip():
-        st.error("Please paste a video URL!")
+        st.error("Please paste a URL!")
     else:
-        with st.spinner("Converting... please wait ⏳"):
+        with st.spinner("Converting..."):
             try:
-                codec = 'mp3' if fmt in UNSUPPORTED_CODECS else fmt
-                tmp_dir = tempfile.mkdtemp()
-                uid = str(uuid.uuid4())[:8]
-                out_template = os.path.join(tmp_dir, f'{uid}.%(ext)s')
-
+                tmp = tempfile.mkdtemp()
                 ydl_opts = {
                     'format': 'bestaudio/best',
-                    'outtmpl': out_template,
-                    'postprocessors': [{'key': 'FFmpegExtractAudio', 'preferredcodec': codec, 'preferredquality': '320'}],
+                    'outtmpl': os.path.join(tmp, '%(title)s.%(ext)s'),
+                    'postprocessors': [{'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3', 'preferredquality': '192'}],
                     'quiet': True,
-                    'no_warnings': True,
                 }
-
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(url.strip(), download=True)
-                    title = re.sub(r'[^\w\s-]', '', info.get('title', 'audio')).strip()[:60]
+                    ydl.download([url.strip()])
 
-                files = os.listdir(tmp_dir)
-                if not files:
-                    st.error("Conversion failed — no output file found")
-                else:
-                    filepath = os.path.join(tmp_dir, files[0])
+                files = os.listdir(tmp)
+                if files:
+                    filepath = os.path.join(tmp, files[0])
                     with open(filepath, 'rb') as f:
-                        st.success(f"✅ Ready! Click below to download")
-                        st.download_button(
-                            label=f"⬇ Save {title}.{codec}",
-                            data=f,
-                            file_name=f"{title}.{codec}",
-                            mime="audio/mpeg",
-                            use_container_width=True
-                        )
+                        st.success("Done! Click below to save")
+                        st.download_button("⬇ Download MP3", f, file_name=files[0], mime="audio/mpeg")
             except Exception as e:
-                st.error(f"Error: {str(e)}")
-
-st.markdown("---")
-st.markdown("<p style='text-align:center;color:#444;font-size:.8rem'>YouTube · Vimeo · TikTok · Instagram · Twitter · SoundCloud · and 100+ more</p>", unsafe_allow_html=True)
+                st.error(f"Failed: {e}")

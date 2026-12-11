@@ -1,4 +1,2 @@
-flask
+streamlit
 yt-dlp
-ffmpeg-python
-gunicorn

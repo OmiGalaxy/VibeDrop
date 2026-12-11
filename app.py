@@ -2,6 +2,8 @@ from flask import Flask, render_template, request, jsonify, send_file
 import yt_dlp
 import os
 import re
+import tempfile
+import uuid
 
 app = Flask(__name__)
 
@@ -16,16 +18,15 @@ AUDIO_FORMATS = [
     'alac','amr','opus','au','ac3','dts','caf','ape','wv','tta'
 ]
 
-DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "VideoToAudio")
-os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+# Formats not directly supported by ffmpeg codec name — fallback to mp3
+UNSUPPORTED_CODECS = {'aif', 'alac', 'caf', 'dsf', 'dff', 'wv', 'tta'}
 
 
 def detect_format(url):
     match = re.search(r'\.(' + '|'.join(VIDEO_FORMATS) + r')(\?|$|#)', url, re.IGNORECASE)
     if match:
         return match.group(1).lower()
-    # For platforms like YouTube, Vimeo etc — no extension in URL
-    return "stream"
+    return 'stream'
 
 
 @app.route('/')
@@ -52,13 +53,21 @@ def download():
     if audio_fmt not in AUDIO_FORMATS:
         return jsonify({'error': 'Unsupported audio format'}), 400
 
+    codec = audio_fmt if audio_fmt not in UNSUPPORTED_CODECS else 'mp3'
+    actual_fmt = codec
+
     try:
+        # Use a unique temp directory per request to avoid file conflicts
+        tmp_dir = tempfile.mkdtemp()
+        uid = str(uuid.uuid4())[:8]
+        out_template = os.path.join(tmp_dir, f'{uid}.%(ext)s')
+
         ydl_opts = {
             'format': 'bestaudio/best',
-            'outtmpl': os.path.join(DOWNLOAD_DIR, '%(title)s.%(ext)s'),
+            'outtmpl': out_template,
             'postprocessors': [{
                 'key': 'FFmpegExtractAudio',
-                'preferredcodec': audio_fmt if audio_fmt not in ['aif','alac','caf','dsf','dff','wv','tta'] else 'mp3',
+                'preferredcodec': codec,
                 'preferredquality': '320',
             }],
             'quiet': True,
@@ -67,15 +76,26 @@ def download():
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            title = info.get('title', 'audio')
+            title = re.sub(r'[^\w\s-]', '', info.get('title', 'audio')).strip()[:60]
 
-        # Find the downloaded file
-        for f in os.listdir(DOWNLOAD_DIR):
-            if title[:20].replace('/', '_') in f or f.endswith(f'.{audio_fmt}'):
-                filepath = os.path.join(DOWNLOAD_DIR, f)
-                return send_file(filepath, as_attachment=True, download_name=f)
+        # Find the converted file in tmp_dir
+        files = os.listdir(tmp_dir)
+        if not files:
+            return jsonify({'error': 'Conversion failed — no output file found'}), 500
 
-        return jsonify({'error': 'File not found after download'}), 500
+        # Resolve and validate path stays within tmp_dir (prevent path traversal)
+        safe_filename = os.path.basename(files[0])
+        filepath = os.path.realpath(os.path.join(tmp_dir, safe_filename))
+        if not filepath.startswith(os.path.realpath(tmp_dir)):
+            return jsonify({'error': 'Invalid file path'}), 400
+        download_name = f"{title}.{actual_fmt}"
+
+        return send_file(
+            filepath,
+            as_attachment=True,
+            download_name=download_name,
+            mimetype='audio/mpeg'
+        )
 
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -83,4 +103,5 @@ def download():
 
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port, debug=False)
+    debug = os.environ.get('FLASK_DEBUG', 'false').lower() == 'true'
+    app.run(host='127.0.0.1', port=port, debug=debug)
